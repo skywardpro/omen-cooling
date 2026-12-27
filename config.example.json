@@ -1,0 +1,20 @@
+{
+  "policy": {
+    "on_c": 85,
+    "off_c": 75,
+    "hard_c": 92,
+    "min_on_s": 60,
+    "min_off_s": 30,
+    "failsafe_misses": 3
+  },
+  "curve": {
+    "enabled": false,
+    "points": [[55, 3000], [65, 3800], [75, 4800], [85, 6000]]
+  },
+  "sensors": ["cpu.cpu_package", "gpunvidia.gpu_core"],
+  "interval_s": 5,
+  "resend_s": 30,
+  "keep_days": 60,
+  "tray": true,
+  "allow_untested_model": false
+}

@@ -1,0 +1,199 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.x"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests
+
+  # The runner is a throw-away computer with administrator rights: the only place where the installer is tested for real.
+  # It has no HP BIOS, so this says nothing about fans and sensors.
+  install:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
+    env:
+      TARGET: C:\Program Files\OmenCooling
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Copy the program and Python into the user folder
+        run: |   # where the runner keeps them, every account may write, and the installer refuses that
+          $src, $py = "$env:USERPROFILE\omen", "$env:USERPROFILE\python311"
+          Copy-Item -LiteralPath $PWD.Path $src -Recurse
+          Copy-Item -LiteralPath (Split-Path (Get-Command python.exe).Source) $py -Recurse
+          "SRC=$src", "PY=$py" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: A folder that every account can change is refused, and nothing in it is started
+        run: |
+          mkdir C:\open, C:\open\python, "$env:USERPROFILE\venv\Scripts" | Out-Null
+          icacls C:\open /grant '*S-1-5-11:(OI)(CI)M'
+          Copy-Item -LiteralPath $env:SRC C:\open\omen -Recurse
+          # Not a Python: if it were started, the message would be another one.
+          Copy-Item "$env:SystemRoot\System32\whoami.exe" C:\open\python\python.exe
+          Copy-Item "$env:SystemRoot\System32\whoami.exe" "$env:USERPROFILE\venv\Scripts\python.exe"
+          'home = C:\open\python' | Set-Content "$env:USERPROFILE\venv\pyvenv.cfg"
+          foreach ($c in @{ i = 'C:\open\omen'; p = "$env:PY\python.exe"; bad = 'C:\open\omen' },
+                         @{ i = $env:SRC; p = 'C:\open\python\python.exe'; bad = 'C:\open\python' },
+                         @{ i = $env:SRC; p = "$env:USERPROFILE\venv\Scripts\python.exe"; bad = 'C:\open\python' }) {
+              $message = ''
+              try { & "$($c.i)\tools\install.ps1" -NoStart -Python $c.p } catch { $message = "$_" }
+              $message
+              if ($message -notlike "$($c.bad) can be changed by every account on this computer.*") { throw 'not refused' }
+          }
+          if ((Test-Path $env:TARGET) -or (Test-Path "$env:TARGET.new")) { throw 'something was installed' }
+
+      - name: Somebody else has created tasks with our names
+        run: |
+          $scheduler = New-Object -ComObject Schedule.Service
+          $scheduler.Connect()
+          foreach ($t in 'OmenCooling', 'OmenCooling window') {
+              Register-ScheduledTask -TaskName $t -Action (New-ScheduledTaskAction -Execute notepad.exe) | Out-Null
+              $task = $scheduler.GetFolder('\').GetTask($t)
+              $task.SetSecurityDescriptor('O:BAG:BAD:(A;;FA;;;WD)', 0)
+              try { $task.SetSecurityDescriptor('O:BUG:BUD:(A;;FA;;;WD)', 0) } catch { "a foreign owner cannot be set here: $_" }
+              "${t}: $($task.GetSecurityDescriptor(7))"
+              if ($task.GetSecurityDescriptor(4) -notmatch 'FA;;;WD') { throw 'the open rights were not set, so this test proves nothing' }
+          }
+
+      - name: Install
+        run: '& "$env:SRC\tools\install.ps1" -NoStart -Python "$env:PY\python.exe"'
+
+      - name: Only the system and administrators can write anywhere in the target
+        run: |
+          # SYSTEM, Administrators, TrustedInstaller
+          $trusted = 'S-1-5-18', 'S-1-5-32-544', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
+          # write, append, attributes, delete, permissions, owner, and the generic forms of write and all
+          $write = 0x2 -bor 0x4 -bor 0x10 -bor 0x40 -bor 0x100 -bor 0x10000 -bor 0x40000 -bor 0x80000 -bor 0x10000000 -bor 0x40000000
+          $items = @(Get-Item $env:TARGET) + @(Get-ChildItem $env:TARGET -Recurse -Force)
+          $bad = foreach ($item in $items) {
+              $acl = Get-Acl -LiteralPath $item.FullName
+              if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) { "$($item.FullName): owner $($acl.Owner)" }
+              foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+                  # CREATOR OWNER, only as a rule for what is created later: that is an administrator again
+                  $creator = $rule.IdentityReference.Value -eq 'S-1-3-0' -and "$($rule.PropagationFlags)" -match 'InheritOnly'
+                  if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted -and -not $creator -and ([int]$rule.FileSystemRights -band $write)) {
+                      "$($item.FullName): $($rule.IdentityReference) $($rule.FileSystemRights)"
+                  }
+              }
+          }
+          "$($items.Count) items checked"
+          (Get-Acl $env:TARGET).Access | Format-Table IdentityReference, FileSystemRights, IsInherited -AutoSize | Out-String
+          if ($items.Count -lt 500) { throw 'too few items: was anything installed?' }
+          if ($bad) { throw (($bad | Select-Object -First 50) -join "`n") }
+
+      - name: Both tasks have the right level and paths
+        run: |
+          foreach ($t in @{ n = 'OmenCooling'; l = 'Highest'; c = 'run' }, @{ n = 'OmenCooling window'; l = 'Limited'; c = 'curve' }) {
+              $task = Get-ScheduledTask -TaskName $t.n
+              $action = $task.Actions[0]
+              "$($t.n): $($task.Principal.RunLevel) $($task.Principal.UserId) $($action.Execute) $($action.Arguments)"
+              if ("$($task.Principal.RunLevel)" -ne $t.l) { throw 'wrong level' }
+              if ($action.Execute -ne "$env:TARGET\python\pythonw.exe" -or $action.WorkingDirectory -ne $env:TARGET) { throw 'wrong path' }
+              if ($action.Arguments -ne "-m omen_cooling --config `"$env:LOCALAPPDATA\OmenCooling\config.json`" $($t.c)") { throw 'wrong arguments' }
+          }
+
+      - name: The user can only read the tasks, and start the window
+        run: |
+          $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $scheduler = New-Object -ComObject Schedule.Service
+          $scheduler.Connect()
+          foreach ($t in @{ n = 'OmenCooling'; mask = 0x120089 }, @{ n = 'OmenCooling window'; mask = 0x1200a9 }) {
+              $sddl = $scheduler.GetFolder('\').GetTask($t.n).GetSecurityDescriptor(7)
+              "$($t.n): $sddl"
+              $sd = [Security.AccessControl.RawSecurityDescriptor]$sddl
+              if ($sd.Owner.Value -notin 'S-1-5-32-544', 'S-1-5-18') { throw "owner $($sd.Owner)" }
+              $user = 0
+              foreach ($ace in $sd.DiscretionaryAcl) {
+                  $who = $ace.SecurityIdentifier.Value
+                  if ($who -in 'S-1-5-32-544', 'S-1-5-18') { continue }
+                  if ($who -ne $me -or "$($ace.AceQualifier)" -ne 'AccessAllowed') { throw "a rule for $who" }
+                  $user = $user -bor $ace.AccessMask
+              }
+              if ($user -ne $t.mask) { throw ('the user has 0x{0:x}' -f $user) }
+          }
+
+      - name: The private Python ignores a poisoned environment
+        run: |
+          mkdir poison | Out-Null
+          'raise SystemExit(99)' | Set-Content poison\csv.py
+          $env:PYTHONPATH = "$PWD\poison"
+          python -c "import csv"
+          if ($LASTEXITCODE -ne 99) { throw 'the poison does not work, so this test proves nothing' }
+          $env:PYTHONHOME = "$PWD\poison"
+          cd poison
+          & "$env:TARGET\python\python.exe" -c "import sys, csv, tkinter; print(csv.__file__); sys.exit(not sys.flags.isolated)"
+          if ($LASTEXITCODE -ne 0) { throw 'the private Python was poisoned' }
+          & "$env:TARGET\omen-cooling.cmd" --help
+          if ($LASTEXITCODE -ne 0) { throw 'omen-cooling.cmd does not start the program' }
+
+      - name: A sensor library with a wrong hash is refused and the old install stays
+        run: |
+          'mine' | Set-Content "$env:TARGET\logs\keep.txt"
+          'old' | Set-Content "$env:TARGET\marker.txt"
+          'not the library' | Set-Content bad.zip
+          $refused = $false
+          try { & "$env:SRC\tools\install.ps1" -NoStart -Python "$env:PY\python.exe" -LhmZip "$PWD\bad.zip" } catch { $refused = "$_" -like '*SHA-256*'; "$_" }
+          if (-not $refused) { throw 'the wrong file was accepted' }
+          if (-not (Test-Path "$env:TARGET\marker.txt") -or (Test-Path "$env:TARGET.new")) { throw 'the old install was touched' }
+          $global:LASTEXITCODE = 0   # left by the installer's search for Python, not a result
+
+      - name: A second install replaces the program and keeps the logs
+        run: |
+          # With the Python it finds itself, here the newest in the registry, and starting the task.
+          New-Item 'HKCU:\SOFTWARE\Python\PythonCore\3.99\InstallPath' -Value $env:PY -Force | Out-Null
+          & "$env:SRC\tools\install.ps1"
+          if (Test-Path "$env:TARGET\marker.txt") { throw 'old files are left' }
+          if ((Get-Content "$env:TARGET\logs\keep.txt") -ne 'mine') { throw 'a log was lost' }
+          if ((Get-ChildItem "$env:TARGET\lhm").Count -ne 9) { throw 'the sensor library is not complete' }
+
+      - name: An update that finds a file in use changes nothing and starts the program again
+        run: |
+          'old' | Set-Content "$env:TARGET\marker.txt"
+          Start-Sleep 5
+          $state = "$((Get-ScheduledTask -TaskName OmenCooling).State)"
+          "before: $state"
+          $hold = [IO.File]::Open("$env:TARGET\README.md", 'Open', 'Read', 'Read')
+          $failed = $false
+          try { & "$env:SRC\tools\install.ps1" } catch { $failed = $true; "$_" } finally { $hold.Close() }
+          if (-not $failed) { throw 'the update should have failed' }
+          if ("$($Error[0])" -like '*can be changed by every account*') { throw 'it failed for another reason' }
+          foreach ($f in 'marker.txt', 'logs\keep.txt', 'python\pythonw.exe', 'omen_cooling\cli.py', 'helpers\bridge.ps1') {
+              if (-not (Test-Path "$env:TARGET\$f")) { throw "$f is gone" }
+          }
+          if ((Test-Path "$env:TARGET.old") -or (Test-Path "$env:TARGET.new")) { throw 'a temporary folder is left' }
+          Start-Sleep 5
+          $after = "$((Get-ScheduledTask -TaskName OmenCooling).State)"
+          "after: $after"
+          if ($after -ne $state) { throw "the task was $state and is $after" }
+          $global:LASTEXITCODE = 0
+
+      - name: Uninstall removes tasks and program and keeps the logs
+        run: |
+          cd "$env:TARGET\tools"   # started from its own folder, which it must remove
+          powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'the uninstaller failed' }
+          if (Get-ScheduledTask -TaskName 'OmenCooling*' -ErrorAction SilentlyContinue) { throw 'a task is left' }
+          $left = (Get-ChildItem $env:TARGET -Force).Name
+          if ("$left" -ne 'logs' -or -not (Test-Path "$env:TARGET\logs\keep.txt")) { throw "left: $left" }
