@@ -1,6 +1,6 @@
 # Omen-Cooling
 
-![Omen-Cooling: your fan curve for HP OMEN laptops. A sketch of the Balanced curve: the BIOS below 52 °C, 3000 RPM at 55 °C rising to 6000 RPM at 85 °C, full speed from 92 °C. Tested on one model, OMEN 16-wf0xxx.](docs/images/hero.png)
+![Omen-Cooling: your fan curve for HP OMEN laptops. A sketch of the Balanced curve: the BIOS below 52 °C, 3000 RPM at 55 °C rising to 6000 RPM at 85 °C, full speed from 92 °C. Tested on one model, OMEN 16-wf0xxx.](docs/images/hero.webp)
 
 A small fan controller for HP OMEN laptops on Windows. It reads the CPU and GPU temperatures and runs the fans at full speed, or on a curve you draw, when the laptop gets hot. When it cools down, the BIOS takes the fans back.
 
@@ -31,7 +31,7 @@ If you try another model, please [report what you saw](CONTRIBUTING.md#report-an
 
 ## Is it safe?
 
-![Safety rules. At 92 °C or more: full speed; on the curve for at least 60 seconds, until 87 °C or lower. No CPU temperature for 3 readings (15 seconds on the curve): full speed for at least 60 seconds. A fan speed command fails on the curve: full speed; after 3 failures in a row, two steps. The program exits, crashes or is silent for 120 seconds: fans back to the BIOS, unless both its processes are killed at once. Firmware shutdown limits are never changed.](docs/images/safety.png)
+![Safety rules. At 92 °C or more: full speed; on the curve for at least 60 seconds, until 87 °C or lower. No CPU temperature for 3 readings (15 seconds on the curve): full speed for at least 60 seconds. A fan speed command fails on the curve: full speed; after 3 failures in a row, two steps. The program exits, crashes or is silent for 120 seconds: fans back to the BIOS, unless both its processes are killed at once. Firmware shutdown limits are never changed.](docs/images/safety.webp)
 
 - **The BIOS stays in charge** below the temperatures you set. On exit, or when the main program is silent for 120 seconds, the fans are handed back.
 - **Too hot means full speed**, for the sensors you chose (CPU and GPU by default). At 92 °C (you can change this, up to 95 °C) the fans go to full speed at once. A sensor you leave out is not watched.
@@ -130,7 +130,7 @@ The window has two tabs, **Fan curve** and **Settings**, with one **Save** butto
 
 ## How it works
 
-![Every 5 seconds the policy takes the hotter of the CPU and GPU temperatures, read through LibreHardwareMonitor, and applies two steps (the default) or your curve plus safety rules. The HP BIOS gets a fan speed, full speed or control back, for both fans. The window writes config.json, which is read on every pass. Each reading goes to a CSV log and the tray icon.](docs/images/how-it-works.png)
+![Every 5 seconds the policy takes the hotter of the CPU and GPU temperatures, read through LibreHardwareMonitor, and applies two steps (the default) or your curve plus safety rules. The HP BIOS gets a fan speed, full speed or control back, for both fans. The window writes config.json, which is read on every pass. Each reading goes to a CSV log and the tray icon.](docs/images/how-it-works.webp)
 
 Every 5 seconds the program takes the hotter of the CPU and GPU temperatures and decides what the fans should do. It writes each reading to a log.
 
@@ -142,7 +142,7 @@ Every 5 seconds the program takes the hotter of the CPU and GPU temperatures and
 
 **Fan curve** (tick **Control the fans with this curve** and press **Save**):
 
-![The Balanced curve: 3000 RPM at 55 °C, 3800 at 65 °C, 4800 at 75 °C, 6000 at 85 °C. The BIOS takes over again below 52 °C. Full speed from 92 °C for at least 60 seconds, until 87 °C or lower. The temperature is smoothed: speed goes up fast and down slowly.](docs/images/curve.png)
+![The Balanced curve: 3000 RPM at 55 °C, 3800 at 65 °C, 4800 at 75 °C, 6000 at 85 °C. The BIOS takes over again below 52 °C. Full speed from 92 °C for at least 60 seconds, until 87 °C or lower. The temperature is smoothed: speed goes up fast and down slowly.](docs/images/curve.webp)
 
 - From the first point up, the fans run at the speed on your curve.
 - 3 °C below the first point, the BIOS takes over.
